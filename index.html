@@ -116,12 +116,13 @@ details{margin-top:14px}summary{cursor:pointer;min-height:44px;display:flex;alig
 <button id="cPlay">Ouvir como soa</button>
 <button id="gBtn" class="big">Conferir corda por corda</button>
 </div>
+<div id="capoWarn" class="warn hide"></div>
 <div class="stage">
 <div class="card"><div class="now"><div class="cn" id="cName">—</div><div class="dia" id="cDia" style="width:190px"></div></div>
-<div class="legend">Embaixo de cada corda: verde = soou, vermelho = parece abafada, cinza = no acorde inteiro não dá para separar essa corda (a nota dela é a mesma de outra corda). Para conferir todas, inclusive a 1ª e a 2ª, use "Conferir corda por corda": o app pede uma corda de cada vez. Laranja = a corda da vez.</div></div>
+<div class="legend">Embaixo de cada corda: verde = ouvi essa corda com a nota certa (fica verde por 15 s), cinza = ainda não ouvi. Toque uma corda de cada vez para acender todas. Para o app dizer qual está abafada (vermelho), use "Conferir corda por corda": ele pede uma corda de cada vez. Laranja = a corda da vez.</div></div>
 <div class="card"><div class="fb" id="cFb">Toque o acorde e deixe soar</div>
 <div class="meter"><b id="cMt"></b></div><div class="hear" id="cHeard">ouvindo: —</div>
-<p class="help">Dica: toque as cordas uma por uma, devagar. A que ficar vermelha está abafada: veja qual dedo está encostando nela.</p></div>
+<p class="help">Dica: toque as cordas uma por uma, devagar, e veja cada uma acender. A que não acender está abafada ou com o dedo fora da casa: veja qual dedo está encostando nela.</p></div>
 </div>
 </section>
 
@@ -282,7 +283,7 @@ $('apply').onclick=()=>{stop();LS.set('custom',$('src').value);$('preset').value
 $('bm').onclick=()=>{$('bpm').value=Math.max(30,+$('bpm').value-5);LS.set('bpmPref',+$('bpm').value)};
 $('bp').onclick=()=>{$('bpm').value=Math.min(160,+$('bpm').value+5);LS.set('bpmPref',+$('bpm').value)};
 $('bpm').onchange=()=>LS.set('bpmPref',+$('bpm').value);
-capoSel.forEach(s=>s.onchange=()=>{capoSel.forEach(o=>o.value=s.value)});
+capoSel.forEach(s=>s.onchange=()=>{capoSel.forEach(o=>o.value=s.value);if(typeof heard!=='undefined'){heard=[];capoV=[]}});
 
 function events(){const pi=+$('part').value;const ps=pi<0?song.parts:[song.parts[pi]];const ev=[];let b=0;for(const p of ps)for(const e of p.ev){ev.push({...e,s:b});b+=e.b}return{ev,total:b}}
 function showIdle(){const{ev}=events();if(!ev.length)return;setNow(ev[0],ev[1]||ev[0],-1,0);$('lyr').textContent=ev[0].l||''}
@@ -337,7 +338,7 @@ $('cal').onclick=async()=>{await ensureCtx();if(!micOn)await micStart();if(!micO
 /* ---------- acorde por acorde ---------- */
 $('cSel').innerHTML=Object.keys(SH).map(n=>`<option>${n}</option>`).join('');$('cSel').value=LS.get('cSel','Em7');
 const cDraw=st=>{$('cName').textContent=$('cSel').value;$('cDia').innerHTML=dia($('cSel').value,st)};
-$('cSel').onchange=()=>{LS.set('cSel',$('cSel').value);guide=null;done=null;lastSt=null;$('gBtn').textContent='Conferir corda por corda';cDraw()};
+$('cSel').onchange=()=>{LS.set('cSel',$('cSel').value);guide=null;heard=[];capoV=[];done=null;lastSt=null;$('gBtn').textContent='Conferir corda por corda';cDraw()};
 $('cPlay').onclick=async()=>{await ensureCtx();strum($('cSel').value,capo(),ctx.currentTime+.05,ctx.destination)};
 let cT=0,lastSt=null,lastStT=0;
 function noiseOf(m,hz){const v=[];for(let k=Math.round(70/hz);k<Math.round(1300/hz);k++)v.push(m[k]);v.sort((a,b)=>a-b);return v[v.length>>1]||1e-9}
@@ -355,14 +356,20 @@ function chordFrame(now){const name=$('cSel').value,cp=capo(),s=SH[name],hz=ctx.
    cDraw(fq.map((f,k)=>f==null?null:guide.res[k]||(k===guide.i?'cur':'na')))}
   return}
  if(now-cT<.25)return;cT=now;if(!s||(done&&now-done.t<15))return;
- let st=fq.map(f=>f==null?null:'na');
- if(cRms<.004){$('cFb').textContent='Toque o acorde, ou uma corda de cada vez';$('cMt').style.width='0';$('cHeard').textContent='ouvindo: silêncio';if(lastSt&&now-lastStT<4)st=lastSt}
- else{const j=judge(cAvg,name,cp);$('cFb').innerHTML=`<span style="color:${j.v==='g'?'var(--ok)':j.v==='y'?'var(--md)':'var(--bad)'}">${j.v==='g'?'Certo!':j.v==='y'?'Quase':'Ainda não'}</span>`;
-  $('cMt').style.width=Math.round(Math.max(0,(j.score-.5)/.5)*100)+'%';$('cMt').style.background=j.v==='g'?'var(--ok)':j.v==='y'?'var(--md)':'var(--bad)';$('cHeard').textContent='ouvindo: '+j.heard;
-  const nz=noiseOf(avgMag,hz);
-  st=fq.map((f,i)=>{if(f==null)return null;for(let j=0;j<i;j++)if(fq[j]!=null)for(let h=2;h<=4;h++)if(Math.abs(h*fq[j]/f-1)<.015)return'na';return at(avgMag,f)>nz*6||at(avgMag,2*f)>nz*6?'ok':'bad'});
-  lastSt=st;lastStT=now}
- cDraw(st)}
+ if(cRms<.004){$('cFb').textContent='Toque o acorde, ou uma corda de cada vez';$('cMt').style.width='0';$('cHeard').textContent='ouvindo: silêncio'}
+ else{tun.getFloatTimeDomainData(tdb);const pf=pitch(tdb.subarray(0,2048),ctx.sampleRate);let single=null;
+  if(pf){const mi=12*Math.log2(pf/440)+69,mr=Math.round(mi);if(Math.abs(mi-mr)<.4){const nt=i=>OPEN[i]+s[0][i]+cp;let hit=s[0].findIndex((f,i)=>f>=0&&nt(i)===mr);if(hit<0)hit=s[0].findIndex((f,i)=>f>=0&&Math.abs(nt(i)-mr)===12);
+    if(hit>=0){heard[hit]=now;capoV=[]}else for(let c2=0;c2<=7;c2++)if(c2!==cp&&s[0].some((f,i)=>f>=0&&(OPEN[i]+f+c2===mr||OPEN[i]+f+c2+12===mr)))capoV.push({c:c2,t:now});
+    single={hit,txt:PT[mr%12]}}}
+  if(single){$('cFb').innerHTML=`Nota: <b style="color:${single.hit>=0?'var(--ok)':'var(--md)'}">${single.txt}</b>`;$('cMt').style.width=single.hit>=0?'100%':'30%';$('cMt').style.background=single.hit>=0?'var(--ok)':'var(--md)';
+   $('cHeard').textContent=single.hit>=0?`✓ é a nota certa da ${CN[single.hit]} corda`:'essa nota não é deste acorde: confira a casa do dedo e o capotraste'}
+  else{const j=judge(cAvg,name,cp);$('cFb').innerHTML=`<span style="color:${j.v==='g'?'var(--ok)':j.v==='y'?'var(--md)':'var(--bad)'}">${j.v==='g'?'Certo!':j.v==='y'?'Quase':'Ainda não'}</span>`;
+   $('cMt').style.width=Math.round(Math.max(0,(j.score-.5)/.5)*100)+'%';$('cMt').style.background=j.v==='g'?'var(--ok)':j.v==='y'?'var(--md)':'var(--bad)';$('cHeard').textContent='ouvindo: '+j.heard;
+   const nz=noiseOf(avgMag,hz);fq.forEach((f,i)=>{if(f==null)return;for(let j=0;j<i;j++)if(fq[j]!=null)for(let h=2;h<=4;h++)if(Math.abs(h*fq[j]/f-1)<.015)return;if(at(avgMag,f)>nz*6||at(avgMag,2*f)>nz*6)heard[i]=now})}}
+ capoV=capoV.filter(x=>now-x.t<10);const cnt={};capoV.forEach(x=>cnt[x.c]=(cnt[x.c]||0)+1);const sug=Object.keys(cnt).find(k=>cnt[k]>=3);
+ $('capoWarn').classList.toggle('hide',sug==null);if(sug!=null){$('capoWarn').innerHTML=`As notas que estou ouvindo batem com <b>${+sug?'capotraste na '+sug+'ª casa':'o violão sem capotraste'}</b>, mas aqui está marcado ${cp?'capotraste na '+cp+'ª casa':'sem capotraste'}. <button id="capoFix">Mudar para ${+sug?sug+'ª casa':'sem capo'}</button>`;$('capoFix').onclick=()=>{capoSel.forEach(o=>o.value=sug);capoV=[];heard=[];$('capoWarn').classList.add('hide')}}
+ cDraw(fq.map((f,i)=>f==null?null:heard[i]&&now-heard[i]<15?'ok':'na'))}
+let heard=[],capoV=[];const PT=['Dó','Dó#','Ré','Ré#','Mi','Fá','Fá#','Sol','Sol#','Lá','Lá#','Si'],CN=['6ª','5ª','4ª','3ª','2ª','1ª'];
 let guide=null,done=null;
 function guideEnd(){const st=[...guide.res].map(x=>x||null);const n=st.filter(Boolean).length,ok=st.filter(x=>x==='ok').length;
  done={t:ctx.currentTime,st};guide=null;$('gBtn').textContent='Conferir corda por corda';
