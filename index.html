@@ -114,10 +114,11 @@ details{margin-top:14px}summary{cursor:pointer;min-height:44px;display:flex;alig
 <label>Acorde<select id="cSel"></select></label>
 <label>Capotraste<select id="capo2"></select></label>
 <button id="cPlay">Ouvir como soa</button>
+<button id="gBtn" class="big">Conferir corda por corda</button>
 </div>
 <div class="stage">
 <div class="card"><div class="now"><div class="cn" id="cName">—</div><div class="dia" id="cDia" style="width:190px"></div></div>
-<div class="legend">Embaixo de cada corda: verde = soou, vermelho = parece abafada, cinza = não dá para saber (a nota se mistura com outra corda).</div></div>
+<div class="legend">Embaixo de cada corda: verde = soou, vermelho = parece abafada, cinza = no acorde inteiro não dá para separar essa corda (a nota dela é a mesma de outra corda). Para conferir todas, inclusive a 1ª e a 2ª, use "Conferir corda por corda": o app pede uma corda de cada vez. Laranja = a corda da vez.</div></div>
 <div class="card"><div class="fb" id="cFb">Toque o acorde e deixe soar</div>
 <div class="meter"><b id="cMt"></b></div><div class="hear" id="cHeard">ouvindo: —</div>
 <p class="help">Dica: toque as cordas uma por uma, devagar. A que ficar vermelha está abafada: veja qual dedo está encostando nela.</p></div>
@@ -222,7 +223,7 @@ function dia(name,st){const s=SH[name];if(!s)return`<div class="help">sem desenh
   if(fr[i]<0)o+=`<text x="${x}" y="${Y-10}" text-anchor="middle" font-size="12" fill="#ff6b5a">X</text>`;
   if(fr[i]===0)o+=`<circle cx="${x}" cy="${Y-14}" r="4.5" fill="none" stroke="#f7e8d0" stroke-width="1.2"/>`;
   o+=`<text x="${x}" y="${Y+F*5+16}" text-anchor="middle" font-size="11" fill="#c9ad88">${'EADGBE'[i]}</text>`;
-  if(st&&st[i])o+=`<circle cx="${x}" cy="${Y+F*5+30}" r="6" fill="${{ok:'#47d48a',bad:'#ff6b5a',na:'#6b5a48'}[st[i]]}"/>`}
+  if(st&&st[i])o+=`<circle cx="${x}" cy="${Y+F*5+30}" r="6" fill="${{ok:'#47d48a',bad:'#ff6b5a',na:'#6b5a48',cur:'#ffae3d'}[st[i]]}"/>`}
  if(bar){const[b,a,z]=bar,y=Y+b*F-F/2;o+=`<rect x="${X+a*S-8}" y="${y-8}" width="${(z-a)*S+16}" height="16" rx="8" fill="#e9c68c"/>`}
  for(let i=0;i<6;i++)if(fr[i]>0&&!(bar&&fr[i]===bar[0])){const x=X+i*S,y=Y+fr[i]*F-F/2;o+=`<circle cx="${x}" cy="${y}" r="8" fill="#e9c68c"/><text x="${x}" y="${y+4}" text-anchor="middle" font-size="11" font-weight="600" fill="#2a1a10">${fi[i]}</text>`}
  return o+'</svg>'}
@@ -237,7 +238,7 @@ function parseSong(txt){const out={capo:null,bpm:null,parts:[]};let part={name:'
  if(part.ev.length)out.parts.push(part);return out}
 
 let ctx,inp,big,small,tun,fb,tb,tdb,K=[],PCs=[],W=[],avgMag,lastFrame=0;
-let prevC=new Float32Array(12),flux=new Float32Array(12),fRing=[],lat=LS.get('lat',.06),onsets=[],slow=0,lastOn=0,curChroma=new Float32Array(12),curRms=0,cAvg=new Float32Array(12),cRms=0,micOn=false,testMode=false;
+let pend=null,prevC=new Float32Array(12),flux=new Float32Array(12),fRing=[],lat=LS.get('lat',.06),onsets=[],slow=0,lastOn=0,curChroma=new Float32Array(12),curRms=0,cAvg=new Float32Array(12),cRms=0,micOn=false,testMode=false;
 async function ensureCtx(){if(!ctx){ctx=new(window.AudioContext||window.webkitAudioContext)();inp=ctx.createGain();
  big=ctx.createAnalyser();big.fftSize=16384;big.smoothingTimeConstant=0;inp.connect(big);
  const l1=ctx.createBiquadFilter(),l2=ctx.createBiquadFilter();l1.type=l2.type='lowpass';l1.frequency.value=l2.frequency.value=1200;
@@ -258,7 +259,7 @@ function strum(name,capo,t,dest){const s=SH[name];if(!s)return;s[0].forEach((f,i
 
 function loop(){requestAnimationFrame(loop);const now=ctx.currentTime;
  small.getFloatTimeDomainData(tb);let e=0;for(const x of tb)e+=x*x;const rms=Math.sqrt(e/tb.length)||0;
- if(rms>.006&&rms>slow*2.2&&now-lastOn>.12){lastOn=now;onsets.push(now-(testMode?0:lat));if(onsets.length>300)onsets.shift()}
+ if(rms>.006&&rms>slow*2.2&&now-lastOn>.12){lastOn=now;if(!pend||now-pend.t>.5)pend={t:now,pre:Float32Array.from(avgMag)};onsets.push(now-(testMode?0:lat));if(onsets.length>300)onsets.shift()}
  slow=slow*.9+rms*.1;
  big.getFloatFrequencyData(fb);const c=new Float32Array(12);for(let i=0;i<K.length;i++){const m=10**(fb[K[i]]/20);c[PCs[i]]+=Math.log1p(m*2000)*W[i]}
  for(let k=0;k<fb.length&&k<2000;k++)avgMag[k]=avgMag[k]*.8+10**(fb[k]/20)*.2;
@@ -336,17 +337,38 @@ $('cal').onclick=async()=>{await ensureCtx();if(!micOn)await micStart();if(!micO
 /* ---------- acorde por acorde ---------- */
 $('cSel').innerHTML=Object.keys(SH).map(n=>`<option>${n}</option>`).join('');$('cSel').value=LS.get('cSel','Em7');
 const cDraw=st=>{$('cName').textContent=$('cSel').value;$('cDia').innerHTML=dia($('cSel').value,st)};
-$('cSel').onchange=()=>{LS.set('cSel',$('cSel').value);cDraw()};
+$('cSel').onchange=()=>{LS.set('cSel',$('cSel').value);guide=null;done=null;lastSt=null;$('gBtn').textContent='Conferir corda por corda';cDraw()};
 $('cPlay').onclick=async()=>{await ensureCtx();strum($('cSel').value,capo(),ctx.currentTime+.05,ctx.destination)};
-let cT=0;function chordFrame(now){if(now-cT<.25)return;cT=now;const name=$('cSel').value,cp=capo();
- if(cRms<.004){$('cFb').textContent='Toque o acorde e deixe soar';$('cMt').style.width='0';$('cHeard').textContent='ouvindo: silêncio';return}
- const j=judge(cAvg,name,cp);$('cFb').innerHTML=`<span style="color:${j.v==='g'?'var(--ok)':j.v==='y'?'var(--md)':'var(--bad)'}">${j.v==='g'?'Certo!':j.v==='y'?'Quase':'Ainda não'}</span>`;
- $('cMt').style.width=Math.round(Math.max(0,(j.score-.5)/.5)*100)+'%';$('cMt').style.background=j.v==='g'?'var(--ok)':j.v==='y'?'var(--md)':'var(--bad)';$('cHeard').textContent='ouvindo: '+j.heard;
- const s=SH[name];if(!s)return;const hz=ctx.sampleRate/16384;const vals=[];for(let k=Math.round(70/hz);k<Math.round(1300/hz);k++)vals.push(avgMag[k]);vals.sort((a,b)=>a-b);const noise=vals[vals.length>>1]||1e-9;
- const at=f=>{let m=0;for(let k=Math.floor(f*.988/hz);k<=Math.ceil(f*1.012/hz);k++)m=Math.max(m,avgMag[k]||0);return m};
- const fq=s[0].map((f,i)=>f<0?null:440*2**((OPEN[i]+f+cp-69)/12));
- const st=fq.map((f,i)=>{if(f==null)return null;for(let j=0;j<i;j++)if(fq[j]!=null)for(let h=2;h<=4;h++)if(Math.abs(h*fq[j]/f-1)<.015)return'na';return at(f)>noise*6||at(2*f)>noise*6?'ok':'bad'});
+let cT=0,lastSt=null,lastStT=0;
+function noiseOf(m,hz){const v=[];for(let k=Math.round(70/hz);k<Math.round(1300/hz);k++)v.push(m[k]);v.sort((a,b)=>a-b);return v[v.length>>1]||1e-9}
+function chordFrame(now){const name=$('cSel').value,cp=capo(),s=SH[name],hz=ctx.sampleRate/16384;
+ const at=(m,f)=>{let x=0;for(let k=Math.floor(f*.988/hz);k<=Math.ceil(f*1.012/hz);k++)x=Math.max(x,m[k]||0);return x};
+ const fq=s?s[0].map((f,i)=>f<0?null:440*2**((OPEN[i]+f+cp-69)/12)):[];
+ if(guide){if(!guide.next&&now>guide.wait){const f=fq[guide.i],a=at(avgMag,f),a2=at(avgMag,2*f);
+   if(guide.mA==null){guide.mA=a;guide.mB=a2;guide.t0=now;pend=null}guide.mA=Math.min(guide.mA,a);guide.mB=Math.min(guide.mB,a2);
+   const nz=noiseOf(avgMag,hz),up=(v,m,g)=>v>nz*6&&v>m*2.5&&v>Math.max(at(avgMag,g*.94),at(avgMag,g*1.06))*1.5;
+   let r=null;if(up(a,guide.mA,f)||up(a2,guide.mB,2*f))r='ok';else if((pend&&now-pend.t>.7)||now-guide.t0>8)r='bad';
+   if(r){guide.res[guide.i]=r;guide.next=now+.8}}
+  if(guide.next&&now>=guide.next){guide.next=0;pend=null;guide.mA=null;guide.wait=now+.15;guide.i=fq.findIndex((f,k)=>k>guide.i&&f!=null);if(guide.i<0){guideEnd();return}}
+  if(guide.i>=0){const nm=['6ª (Mi grave)','5ª (Lá)','4ª (Ré)','3ª (Sol)','2ª (Si)','1ª (Mi fina)'][guide.i],last=guide.res.filter(Boolean).slice(-1)[0];
+   $('cFb').innerHTML=`Toque só a <b style="color:var(--ac)">${nm}</b> corda e deixe soar`;$('cHeard').textContent=guide.next?(last==='ok'?'✓ soou certo':'✗ não soou a nota certa: abafada ou dedo fora da casa'):'esperando a corda...';
+   cDraw(fq.map((f,k)=>f==null?null:guide.res[k]||(k===guide.i?'cur':'na')))}
+  return}
+ if(now-cT<.25)return;cT=now;if(!s||(done&&now-done.t<15))return;
+ let st=fq.map(f=>f==null?null:'na');
+ if(cRms<.004){$('cFb').textContent='Toque o acorde, ou uma corda de cada vez';$('cMt').style.width='0';$('cHeard').textContent='ouvindo: silêncio';if(lastSt&&now-lastStT<4)st=lastSt}
+ else{const j=judge(cAvg,name,cp);$('cFb').innerHTML=`<span style="color:${j.v==='g'?'var(--ok)':j.v==='y'?'var(--md)':'var(--bad)'}">${j.v==='g'?'Certo!':j.v==='y'?'Quase':'Ainda não'}</span>`;
+  $('cMt').style.width=Math.round(Math.max(0,(j.score-.5)/.5)*100)+'%';$('cMt').style.background=j.v==='g'?'var(--ok)':j.v==='y'?'var(--md)':'var(--bad)';$('cHeard').textContent='ouvindo: '+j.heard;
+  const nz=noiseOf(avgMag,hz);
+  st=fq.map((f,i)=>{if(f==null)return null;for(let j=0;j<i;j++)if(fq[j]!=null)for(let h=2;h<=4;h++)if(Math.abs(h*fq[j]/f-1)<.015)return'na';return at(avgMag,f)>nz*6||at(avgMag,2*f)>nz*6?'ok':'bad'});
+  lastSt=st;lastStT=now}
  cDraw(st)}
+let guide=null,done=null;
+function guideEnd(){const st=[...guide.res].map(x=>x||null);const n=st.filter(Boolean).length,ok=st.filter(x=>x==='ok').length;
+ done={t:ctx.currentTime,st};guide=null;$('gBtn').textContent='Conferir corda por corda';
+ $('cFb').innerHTML=`<span style="color:${ok===n?'var(--ok)':'var(--md)'}">${ok} de ${n} cordas soando bem</span>`;$('cHeard').textContent=ok===n?'Acorde limpo!':'As vermelhas estão abafadas ou com o dedo fora do lugar.';cDraw(st)}
+$('gBtn').onclick=async()=>{await ensureCtx();if(!micOn&&!testMode)await micStart();if(guide){guide=null;$('gBtn').textContent='Conferir corda por corda';return}
+ const s=SH[$('cSel').value];if(!s)return;done=null;pend=null;guide={i:s[0].findIndex(f=>f>=0),res:[],wait:ctx.currentTime+.3,next:0};$('gBtn').textContent='Parar conferência'};
 
 /* ---------- afinador ---------- */
 const STR=[['6ª Mi',40],['5ª Lá',45],['4ª Ré',50],['3ª Sol',55],['2ª Si',59],['1ª Mi',64]];
@@ -366,7 +388,7 @@ document.querySelector('nav').onclick=e=>{const b=e.target.closest('button');if(
 $('micBtn').onclick=micStart;
 $('preset').value=LS.get('preset','0');if(!$('preset').value)$('preset').value='0';pickPreset();$('bpm').value=LS.get('bpmPref',50);cDraw();
 const t0=LS.get('tab','song');document.querySelector(`nav button[data-t="${t0}"]`)?.click();
-window.TV={async test(){testMode=true;await ensureCtx()},feed:null,strum:(n,cp=capo(),t)=>strum(n,cp,t??ctx.currentTime,inp),get state(){return{P:P&&{res:P.res},lat,onsets:onsets.length,rms:curRms,cRms,ctx:ctx&&ctx.state,chroma:[...cAvg].map(x=>+x.toFixed(1))}}};
+window.TV={async test(){testMode=true;await ensureCtx()},feed:null,strum:(n,cp=capo(),t)=>strum(n,cp,t??ctx.currentTime,inp),pluckStr:(i,n,cp=capo())=>pluck(OPEN[i]+SH[n][0][i]+cp,ctx.currentTime,inp),get state(){return{P:P&&{res:P.res},lat,onsets:onsets.length,rms:curRms,cRms,ctx:ctx&&ctx.state,chroma:[...cAvg].map(x=>+x.toFixed(1))}}};
 }
 </script>
 </body>
